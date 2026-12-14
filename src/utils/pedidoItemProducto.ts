@@ -65,6 +65,24 @@ export function pedidoEsProductoCerrado(p: Pedido): boolean {
   return (p.pedido_items ?? []).some(esItemProductoCerrado);
 }
 
+/** Piezas del juego. 1 = se vende suelto. */
+export function unidadesPorVenta(p: {
+  unidades_por_venta?: number | null;
+}): number {
+  const n = Number(p.unidades_por_venta ?? 1);
+  if (!Number.isFinite(n) || n <= 1) return 1;
+  return Math.round(n);
+}
+
+/** Nombre que ve el cliente. El juego queda en el texto para no leer “x2” como 2 unidades. */
+export function nombreComercialProducto(p: {
+  nombre: string;
+  unidades_por_venta?: number | null;
+}): string {
+  const n = unidadesPorVenta(p);
+  return n > 1 ? `${p.nombre} (juego de ${n})` : p.nombre;
+}
+
 /** Nombre del producto cerrado (sin “0 PAG”). */
 export function nombreProductoCerrado(it: PedidoItem): string {
   return (it.tipo_impresion || it.nombre_archivo || "Producto").trim() || "Producto";

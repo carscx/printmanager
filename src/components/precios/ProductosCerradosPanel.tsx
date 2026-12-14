@@ -2,9 +2,10 @@ import { useEffect, useMemo, useState } from "react";
 import { productosApi } from "../../services/productosApi";
 import { showToast } from "../ui/Toast";
 import type { Insumo } from "../../types/insumo";
-import type { Producto } from "../../types/producto";
+import type { Producto, ProductoInsumo } from "../../types/producto";
 import { productoListoParaVender } from "../../types/producto";
 import { formatCurrency } from "../../utils/formatters";
+import { unidadesPorVenta } from "../../utils/pedidoItemProducto";
 
 interface Props {
   insumos: Insumo[];
@@ -16,8 +17,15 @@ interface DraftProducto {
   hojas: string;
 }
 
-function draftFromProducto(p: Producto): DraftProducto {
-  const bom = p.productos_insumos?.[0];
+function lineaPapel(
+  p: Producto,
+  papelesIds: Set<string>
+): ProductoInsumo | undefined {
+  return (p.productos_insumos ?? []).find((b) => papelesIds.has(b.insumo_id));
+}
+
+function draftFromProducto(p: Producto, papelesIds: Set<string>): DraftProducto {
+  const bom = lineaPapel(p, papelesIds);
   return {
     precio: String(Number(p.precio_venta) || 0),
     insumoId: bom?.insumo_id ?? "",
@@ -39,12 +47,21 @@ export function ProductosCerradosPanel({ insumos }: Props) {
     [insumos]
   );
 
+  const papelesIds = useMemo(
+    () => new Set(papeles.map((i) => i.id)),
+    [papeles]
+  );
+
   const load = async () => {
     setLoading(true);
     try {
       const rows = await productosApi.fetchAll(false);
       setProductos(rows);
-      setDrafts(Object.fromEntries(rows.map((p) => [p.id, draftFromProducto(p)])));
+      setDrafts(
+        Object.fromEntries(
+          rows.map((p) => [p.id, draftFromProducto(p, papelesIds)])
+        )
+      );
     } catch (e) {
       console.error(e);
       showToast("ERROR AL CARGAR PRODUCTOS", "error");
@@ -56,7 +73,30 @@ export function ProductosCerradosPanel({ insumos }: Props) {
 
   useEffect(() => {
     void load();
+    // Carga inicial. El papel que llegue después se completa abajo, sin pisar el draft.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (productos.length === 0 || papelesIds.size === 0) return;
+    setDrafts((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const p of productos) {
+        const cur = next[p.id];
+        if (cur?.insumoId || cur?.hojas) continue;
+        const papel = lineaPapel(p, papelesIds);
+        if (!papel) continue;
+        changed = true;
+        next[p.id] = {
+          precio: cur?.precio ?? String(Number(p.precio_venta) || 0),
+          insumoId: papel.insumo_id,
+          hojas: String(Number(papel.cantidad) || "")
+        };
+      }
+      return changed ? next : prev;
+    });
+  }, [papelesIds, productos]);
 
   const patchDraft = (id: string, patch: Partial<DraftProducto>) => {
     setDrafts((prev) => ({
@@ -80,13 +120,20 @@ export function ProductosCerradosPanel({ insumos }: Props) {
     }
     setSavingId(p.id);
     try {
+      const otras = (p.productos_insumos ?? []).filter((b) => {
+        const cat = insumos.find((i) => i.id === b.insumo_id)?.categoria;
+        return cat && cat !== "papel";
+      });
       await productosApi.updatePrecio(p.id, precio);
-      await productosApi.replaceBom(
-        p.id,
-        d.insumoId && hojas > 0
+      await productosApi.replaceBom(p.id, [
+        ...(d.insumoId && hojas > 0
           ? [{ insumo_id: d.insumoId, cantidad: hojas }]
-          : []
-      );
+          : []),
+        ...otras.map((b) => ({
+          insumo_id: b.insumo_id,
+          cantidad: Number(b.cantidad)
+        }))
+      ]);
       showToast("PRODUCTO ACTUALIZADO");
       await load();
     } catch (e) {
@@ -120,11 +167,17 @@ export function ProductosCerradosPanel({ insumos }: Props) {
       <p className="text-[11px] font-semibold text-slate-500 leading-relaxed">
         Precio único al cliente y hojas de papel que descuenta el stock al
         confirmar el presupuesto. El insumo se elige entre papeles de Insumos
-        (mate, etc.).
+        (mate, etc.). Si el producto también usa tinta, esa receta se mantiene
+        al guardar el papel.
       </p>
 
       {productos.map((p) => {
-        const d = drafts[p.id] ?? draftFromProducto(p);
+        const d = drafts[p.id] ?? draftFromProducto(p, papelesIds);
+        const juego = unidadesPorVenta(p);
+        const tintas = (p.productos_insumos ?? []).filter(
+          (b) =>
+            insumos.find((i) => i.id === b.insumo_id)?.categoria === "tinta"
+        );
         const listo = productoListoParaVender({
           ...p,
           precio_venta: Number(d.precio) || 0,
@@ -167,7 +220,7 @@ export function ProductosCerradosPanel({ insumos }: Props) {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <label className="text-[9px] font-black text-slate-400 uppercase">
-                  Precio de venta
+                  {juego > 1 ? `Precio del juego de ${juego}` : "Precio de venta"}
                 </label>
                 <input
                   type="number"
@@ -179,6 +232,7 @@ export function ProductosCerradosPanel({ insumos }: Props) {
                 />
                 <p className="text-[10px] text-slate-400 font-semibold mt-1">
                   {formatCurrency(Number(d.precio) || 0)}
+                  {juego > 1 ? ` · no se vende suelto` : ""}
                 </p>
               </div>
               <div>
@@ -206,7 +260,7 @@ export function ProductosCerradosPanel({ insumos }: Props) {
               </div>
               <div>
                 <label className="text-[9px] font-black text-slate-400 uppercase">
-                  Hojas por unidad
+                  {juego > 1 ? "Hojas por juego" : "Hojas por unidad"}
                 </label>
                 <input
                   type="number"
@@ -219,6 +273,27 @@ export function ProductosCerradosPanel({ insumos }: Props) {
                 />
               </div>
             </div>
+
+            {tintas.length > 0 && (
+              <p className="text-[10px] text-slate-500 font-semibold">
+                También descuenta tinta
+                {juego > 1 ? " a color por juego" : ""}:{" "}
+                {tintas
+                  .map(
+                    (t) =>
+                      insumos.find((i) => i.id === t.insumo_id)?.nombre ??
+                      "tinta"
+                  )
+                  .join(", ")}
+                .
+              </p>
+            )}
+            {juego > 1 && tintas.length === 0 && (
+              <p className="text-[10px] text-amber-700 font-semibold">
+                No hay tinta en la receta. Hace falta una tarifa color simple
+                faz con reglas de tinta.
+              </p>
+            )}
 
             <button
               type="button"

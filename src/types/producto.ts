@@ -10,6 +10,8 @@ export interface Producto {
   nombre: string;
   slug: string;
   precio_venta: number;
+  /** Piezas que trae una unidad de venta. 1 = suelto. 4 = juego de 4. */
+  unidades_por_venta?: number | null;
   activo: boolean;
   created_at: string;
   updated_at: string;

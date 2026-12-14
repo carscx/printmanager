@@ -3,11 +3,13 @@ import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { DatabaseService } from './database.service';
 
-const MIGRATION_ID = '063_plastificado';
+/** En orden. El deploy no corre sql/: cada archivo pendiente se aplica al arrancar. */
+const MIGRATIONS = ['063_plastificado', '064_producto_separadores'] as const;
 
 /**
- * Aplica sql/63 al arrancar. El deploy de producción no ejecuta scripts SQL:
- * sin esto, crear un insumo `pouch` choca con insumos_categoria_check (500).
+ * El deploy de producción no ejecuta scripts SQL. Sin 063, crear un insumo
+ * `pouch` choca con insumos_categoria_check (500). Las siguientes se aplican
+ * igual, una vez, en el orden del arreglo.
  */
 @Injectable()
 export class SchemaMigrator implements OnModuleInit {
@@ -22,25 +24,28 @@ export class SchemaMigrator implements OnModuleInit {
         applied_at timestamptz NOT NULL DEFAULT now()
       )
     `);
-    const done = await this.db.one(
-      `SELECT id FROM public.schema_migrations WHERE id = $1`,
-      [MIGRATION_ID],
-    );
-    if (done) return;
 
-    const sql = readFileSync(resolverSql(), 'utf8');
-    this.logger.log(`Aplicando migración ${MIGRATION_ID}`);
-    await this.db.query(sql);
-    await this.db.query(
-      `INSERT INTO public.schema_migrations (id) VALUES ($1) ON CONFLICT (id) DO NOTHING`,
-      [MIGRATION_ID],
-    );
-    this.logger.log(`Migración ${MIGRATION_ID} aplicada`);
+    for (const id of MIGRATIONS) {
+      const done = await this.db.one(
+        `SELECT id FROM public.schema_migrations WHERE id = $1`,
+        [id],
+      );
+      if (done) continue;
+
+      const sql = readFileSync(resolverSql(id), 'utf8');
+      this.logger.log(`Aplicando migración ${id}`);
+      await this.db.query(sql);
+      await this.db.query(
+        `INSERT INTO public.schema_migrations (id) VALUES ($1) ON CONFLICT (id) DO NOTHING`,
+        [id],
+      );
+      this.logger.log(`Migración ${id} aplicada`);
+    }
   }
 }
 
-function resolverSql(): string {
-  const nombre = `${MIGRATION_ID}.sql`;
+function resolverSql(id: string): string {
+  const nombre = `${id}.sql`;
   const candidatos = [
     join(__dirname, 'migrations', nombre),
     join(process.cwd(), 'dist/database/migrations', nombre),

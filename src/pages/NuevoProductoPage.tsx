@@ -21,7 +21,9 @@ import { normalizarEstadoPedido } from "../utils/pedidoEstado";
 import { descRecStateFromItem } from "../utils/pedidoItemForm";
 import {
   camposDescRecItem,
-  precioLineaProductoCerrado
+  nombreComercialProducto,
+  precioLineaProductoCerrado,
+  unidadesPorVenta
 } from "../utils/pedidoItemProducto";
 
 type LocationState = { modo?: "nuevo" };
@@ -131,7 +133,10 @@ export function NuevoProductoPage() {
           descRec
         )
       : 0;
-  const productoLabel = producto?.nombre ?? "Elegir producto…";
+  const productoLabel = producto
+    ? nombreComercialProducto(producto)
+    : "Elegir producto…";
+  const unidades = producto ? unidadesPorVenta(producto) : 1;
 
   const handleAgregar = () => {
     const okCliente = Boolean(cart.clienteNombre?.trim());
@@ -176,12 +181,13 @@ export function NuevoProductoPage() {
 
     const prev =
       editingItemIndex !== null ? cart.items[editingItemIndex] : undefined;
+    const nombre = nombreComercialProducto(producto);
     const item: PedidoItem = {
       ...(prev?.id ? { id: prev.id, pedido_id: prev.pedido_id } : {}),
-      nombre_archivo: producto.nombre,
+      nombre_archivo: nombre,
       paginas: 0,
       copias,
-      tipo_impresion: producto.nombre,
+      tipo_impresion: nombre,
       anillado: null,
       precio_unitario: precioLinea,
       observaciones: "",
@@ -479,7 +485,10 @@ export function NuevoProductoPage() {
             open={sheetProducto}
             onClose={() => setSheetProducto(false)}
             title="Producto"
-            options={productos.map((p) => ({ value: p.id, label: p.nombre }))}
+            options={productos.map((p) => ({
+              value: p.id,
+              label: nombreComercialProducto(p)
+            }))}
             value={productoId}
             onChange={setProductoId}
           />
@@ -492,7 +501,7 @@ export function NuevoProductoPage() {
 
           <div>
             <span className="text-[10px] font-black text-slate-400 ml-2 uppercase block mb-1">
-              Cantidad
+              {unidades > 1 ? `Juegos de ${unidades}` : "Cantidad"}
             </span>
             <NumberStepper
               value={cantidad}
@@ -501,6 +510,12 @@ export function NuevoProductoPage() {
               max={999}
               clearOnFocusWhen={1}
             />
+            {unidades > 1 && (
+              <p className="text-[10px] text-slate-500 font-semibold mt-1.5 ml-2">
+                Cada juego trae {unidades} unidades. No se vende suelto. El
+                precio es del juego.
+              </p>
+            )}
           </div>
 
           <div>
